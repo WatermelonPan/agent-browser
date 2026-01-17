@@ -104,7 +104,7 @@ fn get_port_for_session(session: &str) -> u16 {
     for c in session.chars() {
         hash = ((hash << 5).wrapping_sub(hash)).wrapping_add(c as i32);
     }
-    49152 + ((hash.abs() as u16) % 16383)
+    49152 + ((hash.abs() % 16383) as u16)
 }
 
 #[cfg(unix)]
@@ -192,10 +192,21 @@ pub fn ensure_daemon(
         PathBuf::from("dist/daemon.js"),
     ];
 
-    let daemon_path = daemon_paths
+    let daemon_path_found = daemon_paths
         .iter()
         .find(|p| p.exists())
         .ok_or("Daemon not found. Run from project directory or ensure daemon.js is alongside binary.")?;
+
+    // Get absolute path without the \\?\ prefix that canonicalize() adds on Windows
+    // The \\?\ prefix can cause issues with some tools
+    let daemon_path = if daemon_path_found.is_absolute() {
+        daemon_path_found.to_path_buf()
+    } else {
+        env::current_dir()
+            .map_err(|e| format!("Failed to get current dir: {}", e))?
+            .join(daemon_path_found)
+    };
+
 
     // Spawn daemon as a fully detached background process
     #[cfg(unix)]
@@ -223,6 +234,16 @@ pub fn ensure_daemon(
             cmd.env("AGENT_BROWSER_CHANNEL", ch);
         }
 
+        // Pass through AGENT_BROWSER_USER_DATA_DIR if set
+        if let Ok(user_data_dir) = env::var("AGENT_BROWSER_USER_DATA_DIR") {
+            cmd.env("AGENT_BROWSER_USER_DATA_DIR", user_data_dir);
+        }
+
+        // Pass through AGENT_BROWSER_NAV_DELAY_MS if set
+        if let Ok(nav_delay) = env::var("AGENT_BROWSER_NAV_DELAY_MS") {
+            cmd.env("AGENT_BROWSER_NAV_DELAY_MS", nav_delay);
+        }
+
         // Create new process group and session to fully detach
         unsafe {
             cmd.pre_exec(|| {
@@ -243,13 +264,9 @@ pub fn ensure_daemon(
     {
         use std::os::windows::process::CommandExt;
         
-        // On Windows, use cmd.exe to run node to ensure proper PATH resolution.
-        // This handles cases where node.exe isn't directly in PATH but node.cmd is.
-        // Pass the entire command as a single string to /c to handle paths with spaces.
-        let cmd_string = format!("node \"{}\"", daemon_path.display());
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/c")
-            .arg(&cmd_string)
+        // On Windows, run node directly with the daemon script
+        let mut cmd = Command::new("node");
+        cmd.arg(&daemon_path)
             .env("AGENT_BROWSER_DAEMON", "1")
             .env("AGENT_BROWSER_SESSION", session);
 
@@ -269,11 +286,25 @@ pub fn ensure_daemon(
             cmd.env("AGENT_BROWSER_CHANNEL", ch);
         }
 
+        // Pass through AGENT_BROWSER_USER_DATA_DIR if set
+        if let Ok(user_data_dir) = env::var("AGENT_BROWSER_USER_DATA_DIR") {
+            cmd.env("AGENT_BROWSER_USER_DATA_DIR", user_data_dir);
+        }
+
+        // Pass through AGENT_BROWSER_NAV_DELAY_MS if set
+        if let Ok(nav_delay) = env::var("AGENT_BROWSER_NAV_DELAY_MS") {
+            cmd.env("AGENT_BROWSER_NAV_DELAY_MS", nav_delay);
+        }
+
         // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
         const DETACHED_PROCESS: u32 = 0x00000008;
-        
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
+
+        // Set working directory to project root (parent of dist/daemon.js) so node can find modules
+        let project_root = daemon_path.parent().and_then(|p| p.parent()).unwrap_or(exe_dir);
+
+        cmd.current_dir(project_root)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

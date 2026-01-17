@@ -161,8 +161,30 @@ export class BrowserManager {
 
   /**
    * Get the default userDataDir path
+   * Can be overridden with AGENT_BROWSER_USER_DATA_DIR environment variable
+   * Set to "system" to use the system Chrome user data directory
    */
   private getDefaultUserDataDir(): string {
+    const envUserDataDir = process.env.AGENT_BROWSER_USER_DATA_DIR;
+
+    if (envUserDataDir) {
+      // Special value "system" uses system Chrome's user data directory
+      if (envUserDataDir.toLowerCase() === 'system') {
+        const systemDataDirs: Record<string, string> = {
+          darwin: path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
+          win32: path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'User Data'),
+          linux: path.join(os.homedir(), '.config', 'google-chrome'),
+        };
+        const systemDir = systemDataDirs[os.platform()];
+        if (systemDir) {
+          return systemDir;
+        }
+      }
+      // Otherwise use the specified path directly
+      return envUserDataDir;
+    }
+
+    // Default: isolated agent-browser profile
     const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
     return path.join(home, 'tmp', 'agent-browser');
   }
