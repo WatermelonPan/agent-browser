@@ -872,6 +872,16 @@ export class BrowserManager {
       // and avoid Google/OAuth blocking automation detection
       // Allow headless in test mode (NODE_ENV=test) for CI/CD
       const forceHeaded = process.env.NODE_ENV !== 'test';
+
+      // When using a custom user data dir (especially system Chrome profile), we need
+      // to use the system's password store to decrypt existing cookies.
+      // Remove --password-store=basic and --use-mock-keychain which would prevent
+      // Chrome from accessing DPAPI/Keychain encrypted data.
+      const useCustomProfile = !!process.env.AGENT_BROWSER_USER_DATA_DIR;
+      const ignoreArgs = useCustomProfile
+        ? ['--enable-automation', '--password-store=basic', '--use-mock-keychain']
+        : ['--enable-automation'];
+
       context = await launchWithRetry(() =>
         launcher.launchPersistentContext(userDataDir, {
           headless: forceHeaded ? false : (options.headless ?? true),
@@ -879,7 +889,8 @@ export class BrowserManager {
           channel: executablePath ? undefined : effectiveChannel,
           viewport,
           // Hide "Chrome is being controlled by automated test software" infobar
-          ignoreDefaultArgs: ['--enable-automation'],
+          // When using system profile, also ignore password store args to use system decryption
+          ignoreDefaultArgs: ignoreArgs,
           args: [
             '--disable-blink-features=AutomationControlled',
             '--test-type', // Suppress warning banners
