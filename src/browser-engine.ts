@@ -22,4 +22,5 @@ export {
   type Route,
   type Locator,
   type CDPSession,
+  type Video,
 } from 'patchright-core';
